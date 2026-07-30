@@ -1,0 +1,136 @@
+import pool from '../config/db.js';
+
+export const createQuestion = async (req, res) => {
+  const { session_id, question_text, category, user_id, image_url } = req.body; // ← add image_url
+
+  if (!session_id || !question_text) {
+    return res.status(400).json({ error: 'session_id and question_text are required' });
+  }
+
+  try {
+    const session = await pool.query(
+      'SELECT * FROM sessions WHERE id = $1 AND is_active = true',
+      [session_id]
+    );
+
+    if (session.rows.length === 0) {
+      return res.status(400).json({ error: 'Session not found or has ended' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO questions (session_id, question_text, category, image_url)
+       VALUES ($1, $2, $3, $4)
+       RETURNING *`,
+      [session_id, question_text.trim(), category || null, image_url || null] // ← add
+    );
+
+    res.status(201).json(result.rows[0]);
+
+  } catch (err) {
+    console.error('createQuestion error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const getQuestions = async (req, res) => {
+  const { sessionId } = req.params;
+
+  try {
+    const result = await pool.query(
+      `SELECT * FROM questions
+       WHERE session_id = $1
+       ORDER BY upvotes DESC, created_at ASC`,
+      [sessionId]
+    );
+
+    res.json(result.rows);
+
+  } catch (err) {
+    console.error('getQuestions error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const markAnswered = async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const result = await pool.query(
+      `UPDATE questions
+       SET is_answered = true
+       WHERE id = $1
+       RETURNING *`,
+      [id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Question not found' });
+    }
+
+    res.json(result.rows[0]);
+
+  } catch (err) {
+    console.error('markAnswered error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const deleteQuestion = async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const result = await pool.query(
+      'DELETE FROM questions WHERE id = $1 RETURNING *',
+      [id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Question not found' });
+    }
+
+    res.json({ message: 'Question deleted' });
+
+  } catch (err) {
+    console.error('deleteQuestion error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const upvoteQuestion = async (req, res) => {
+  const { id } = req.params;
+  const { user_id } = req.body;
+
+  if (!user_id) {
+    return res.status(400).json({ error: 'user_id is required' });
+  }
+
+  try {
+    const existing = await pool.query(
+      'SELECT * FROM votes WHERE question_id = $1 AND user_id = $2',
+      [id, user_id]
+    );
+
+    if (existing.rows.length > 0) {
+      return res.status(400).json({ error: 'You already upvoted this question' });
+    }
+
+    await pool.query(
+      'INSERT INTO votes (question_id, user_id) VALUES ($1, $2)',
+      [id, user_id]
+    );
+
+    const result = await pool.query(
+      `UPDATE questions
+       SET upvotes = upvotes + 1
+       WHERE id = $1
+       RETURNING *`,
+      [id]
+    );
+
+    res.json(result.rows[0]);
+
+  } catch (err) {
+    console.error('upvoteQuestion error:', err.message);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
